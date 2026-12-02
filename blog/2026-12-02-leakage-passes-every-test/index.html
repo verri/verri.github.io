@@ -1,0 +1,95 @@
+<!doctype html><html lang><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,shrink-to-fit=no"><title>Data leakage passes every test | Filipe Verri</title><meta name=description content="Filipe Verri is a computer scientist who leads and builds trustworthy data and AI systems, with research on their evaluation and validation. Founding Scientific Director of Instituto Curvelo and professor at ITA/Unifesp."><meta name=author content='Filipe Verri'><link href="https://fonts.googleapis.com/css2?family=Inconsolata:wght@400;700&display=swap" rel=stylesheet><link rel=stylesheet href=https://cdnjs.cloudflare.com/ajax/libs/bootstrap/4.6.2/css/bootstrap.min.css integrity="sha512-rt/SrQ4UNIaGfDyEXZtNcyWvQeOq0QLygHluFQcSjaGB04IxWhal71tKuzP6K8eYXYB6vJV4pHkXcmFGGQ1/0w==" crossorigin=anonymous referrerpolicy=no-referrer><link rel=stylesheet href=https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css integrity="sha512-Evv84Mr4kqVGRNSgIGL/F/aIDqQb7xQ2vcrdIwxfjThSH8CSR7PBEakCr51Ck+w+/U6swU2Im1vVX0SVk9ABhg==" crossorigin=anonymous referrerpolicy=no-referrer><link rel=stylesheet href=https://cdnjs.cloudflare.com/ajax/libs/academicons/1.9.3/css/academicons.min.css integrity="sha512-vaoopdl+FJahyY2ddhsbDj8yDiRuyUYH/vIjF3z+cBg0sKc07NAQmUYli8volCGlW9OwlQyjVsr7Lh6qAManlw==" crossorigin=anonymous referrerpolicy=no-referrer><link rel=stylesheet href=/sass/researcher.min.css><link rel=stylesheet href=/css/syntax.css><link rel=icon type=image/ico href=https://verri.github.io/favicon.ico><script async src="https://www.googletagmanager.com/gtag/js?id=G-GE8S9ECL6D"></script><script>var dnt=navigator.doNotTrack||window.doNotTrack||navigator.msDoNotTrack,doNotTrack=dnt=="1"||dnt=="yes";if(!doNotTrack){window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date),gtag("config","G-GE8S9ECL6D")}</script></head><body><div class="container mt-5"><nav class="navbar navbar-expand-sm flex-column flex-sm-row text-nowrap p-0"><a class="navbar-brand mx-0 mr-sm-auto" href=https://verri.github.io/ title="Filipe Verri">Filipe Verri</a><div class="navbar-nav flex-row flex-wrap justify-content-center"><a class="nav-item nav-link" href=/books title=Books>Books
+</a><span class="nav-item navbar-text mx-1">/</span>
+<a class="nav-item nav-link" href=/publications title=Publications>Publications
+</a><span class="nav-item navbar-text mx-1">/</span>
+<a class="nav-item nav-link" href=/blog title=Blog>Blog</a></div></nav></div><hr><div id=content><div class=container><p><em>This is the first post in a series about
+<a href=https://github.com/mensura-lang/mensura target=_blank rel=noopener>Mensura</a>, a programming language I am
+building in which data leakage is a compile-time error. Before any language,
+though, this post is about the problem: why leakage is so easy to write and so
+hard to notice. It is useful even if you never touch Mensura.</em></p><p>I started caring about this kind of leakage while teaching Machine Learning
+and Data Science to graduate students at the same time. In Machine Learning,
+we teach preprocessing and the train/test split as separate topics, and
+students often fail to connect the two. In Data Science, we teach many data
+handling techniques, and students often confuse which belong to collecting the
+data (selecting and joining tables, aggregating) and which belong to training
+the model (scaling, imputing, encoding). Both are the same mistake: a failure
+to understand the semantic changes an operation makes to the data. The result
+is a pipeline that runs without error but does not reflect how the model will
+be used.</p><h2 id=a-pipeline-that-looks-fine>A pipeline that looks fine</h2><p>Suppose we want to predict whether a machine will fail within the next seven
+days. We have sensor readings, many per machine, and a label for each reading.
+Here is a perfectly ordinary scikit-learn script:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-python data-lang=python><span class=line><span class=cl><span class=kn>import</span> <span class=nn>pandas</span> <span class=k>as</span> <span class=nn>pd</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.model_selection</span> <span class=kn>import</span> <span class=n>train_test_split</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.ensemble</span> <span class=kn>import</span> <span class=n>RandomForestClassifier</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.metrics</span> <span class=kn>import</span> <span class=n>roc_auc_score</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>df</span> <span class=o>=</span> <span class=n>pd</span><span class=o>.</span><span class=n>read_csv</span><span class=p>(</span><span class=s2>&#34;readings.csv&#34;</span><span class=p>)</span>  <span class=c1># one row per reading, many readings per machine</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>df</span><span class=p>[</span><span class=s2>&#34;temp&#34;</span><span class=p>]</span> <span class=o>=</span> <span class=n>df</span><span class=p>[</span><span class=s2>&#34;temp&#34;</span><span class=p>]</span><span class=o>.</span><span class=n>fillna</span><span class=p>(</span><span class=n>df</span><span class=p>[</span><span class=s2>&#34;temp&#34;</span><span class=p>]</span><span class=o>.</span><span class=n>mean</span><span class=p>())</span>        <span class=c1># (1)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>X</span> <span class=o>=</span> <span class=n>df</span><span class=p>[[</span><span class=s2>&#34;temp&#34;</span><span class=p>,</span> <span class=s2>&#34;vibration&#34;</span><span class=p>,</span> <span class=s2>&#34;machine_age&#34;</span><span class=p>]]</span>
+</span></span><span class=line><span class=cl><span class=n>y</span> <span class=o>=</span> <span class=n>df</span><span class=p>[</span><span class=s2>&#34;fails_within_7d&#34;</span><span class=p>]</span>
+</span></span><span class=line><span class=cl><span class=n>X_tr</span><span class=p>,</span> <span class=n>X_te</span><span class=p>,</span> <span class=n>y_tr</span><span class=p>,</span> <span class=n>y_te</span> <span class=o>=</span> <span class=n>train_test_split</span><span class=p>(</span>               <span class=c1># (2)</span>
+</span></span><span class=line><span class=cl>    <span class=n>X</span><span class=p>,</span> <span class=n>y</span><span class=p>,</span> <span class=n>test_size</span><span class=o>=</span><span class=mf>0.2</span><span class=p>,</span> <span class=n>random_state</span><span class=o>=</span><span class=mi>0</span><span class=p>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>model</span> <span class=o>=</span> <span class=n>RandomForestClassifier</span><span class=p>()</span><span class=o>.</span><span class=n>fit</span><span class=p>(</span><span class=n>X_tr</span><span class=p>,</span> <span class=n>y_tr</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=nb>print</span><span class=p>(</span><span class=n>roc_auc_score</span><span class=p>(</span><span class=n>y_te</span><span class=p>,</span> <span class=n>model</span><span class=o>.</span><span class=n>predict_proba</span><span class=p>(</span><span class=n>X_te</span><span class=p>)[:,</span> <span class=mi>1</span><span class=p>]))</span>
+</span></span></code></pre></div><p>It runs. No warnings. The AUC is excellent. And the number is wrong, for two
+independent reasons.</p><p><strong>(1) The imputation looked at the test set.</strong> The mean used to fill missing
+temperatures was computed over <em>all</em> rows, including those that will later be
+used for evaluation. Information about the test data flowed into the training
+data before the split even happened. In this example the effect is probably
+small; with target encoding, feature selection, or scaling by global
+statistics, it can be large.</p><p><strong>(2) The split is over readings, not machines.</strong> <code>train_test_split</code> shuffles
+rows. Machine 17 has two hundred readings; about one hundred and sixty go to
+training and forty to test. The model does not need to learn what precedes a
+failure. It only needs to recognize <em>machine 17</em>, whose readings look alike
+and share the same label in the days before it breaks. The test set is
+measuring memory, not prediction.</p><p>In production, the model meets machines it has never seen, and the excellent
+AUC evaporates.</p><h2 id=the-fix-is-knowledge-not-tooling>The fix is knowledge, not tooling</h2><p>The corrected script is not longer:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-python data-lang=python><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.impute</span> <span class=kn>import</span> <span class=n>SimpleImputer</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.model_selection</span> <span class=kn>import</span> <span class=n>GroupShuffleSplit</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>sklearn.pipeline</span> <span class=kn>import</span> <span class=n>make_pipeline</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>gss</span> <span class=o>=</span> <span class=n>GroupShuffleSplit</span><span class=p>(</span><span class=n>n_splits</span><span class=o>=</span><span class=mi>1</span><span class=p>,</span> <span class=n>test_size</span><span class=o>=</span><span class=mf>0.2</span><span class=p>,</span> <span class=n>random_state</span><span class=o>=</span><span class=mi>0</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>tr</span><span class=p>,</span> <span class=n>te</span> <span class=o>=</span> <span class=nb>next</span><span class=p>(</span><span class=n>gss</span><span class=o>.</span><span class=n>split</span><span class=p>(</span><span class=n>X</span><span class=p>,</span> <span class=n>y</span><span class=p>,</span> <span class=n>groups</span><span class=o>=</span><span class=n>df</span><span class=p>[</span><span class=s2>&#34;machine_id&#34;</span><span class=p>]))</span>  <span class=c1># whole machines per side</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>model</span> <span class=o>=</span> <span class=n>make_pipeline</span><span class=p>(</span><span class=n>SimpleImputer</span><span class=p>(</span><span class=n>strategy</span><span class=o>=</span><span class=s2>&#34;mean&#34;</span><span class=p>),</span>    <span class=c1># mean learned on train only</span>
+</span></span><span class=line><span class=cl>                      <span class=n>RandomForestClassifier</span><span class=p>())</span>
+</span></span><span class=line><span class=cl><span class=n>model</span><span class=o>.</span><span class=n>fit</span><span class=p>(</span><span class=n>X</span><span class=o>.</span><span class=n>iloc</span><span class=p>[</span><span class=n>tr</span><span class=p>],</span> <span class=n>y</span><span class=o>.</span><span class=n>iloc</span><span class=p>[</span><span class=n>tr</span><span class=p>])</span>
+</span></span><span class=line><span class=cl><span class=nb>print</span><span class=p>(</span><span class=n>roc_auc_score</span><span class=p>(</span><span class=n>y</span><span class=o>.</span><span class=n>iloc</span><span class=p>[</span><span class=n>te</span><span class=p>],</span> <span class=n>model</span><span class=o>.</span><span class=n>predict_proba</span><span class=p>(</span><span class=n>X</span><span class=o>.</span><span class=n>iloc</span><span class=p>[</span><span class=n>te</span><span class=p>])[:,</span> <span class=mi>1</span><span class=p>]))</span>
+</span></span></code></pre></div><p>Here <code>X</code> is the raw feature frame, before the global <code>fillna</code>. Of course, a better
+evaluation pipeline would use <code>cross_val_score</code> or similar to avoid a single lucky
+split, but for the sake of this example let us focus on the two fixes: the imputer is now
+inside a pipeline, and the split is done by machine ID.</p><p>Notice what made the difference. Not a new library, not more compute: the
+analyst had to <em>know</em> that readings of the same machine are not independent,
+and that every statistic must be learned inside the training fold. The first
+script and the second are equally valid Python. Nothing in pandas or
+scikit-learn can tell them apart, because the information that separates them
+(which rows belong to the same entity, and which data each statistic has seen)
+is not represented anywhere the tools can check.</p><p>Temporal data adds a third way to fail: a random split lets the model train on
+the future and be tested on the past. The fix is again a different splitter,
+and again the wrong one runs without complaint.</p><h2 id=why-discipline-does-not-scale>Why discipline does not scale</h2><p>I teach this material every year in my graduate course, and I wrote a large
+part of a <a href=/books>book</a> about it. Students learn the rules. Then the
+pipeline grows: a join here, a feature computed by a colleague there, a
+dataset that turned out to have repeated customers. Each step is reasonable
+on its own. The leak appears in the composition, and it appears silently.
+This happens even more often when using tools like Jupyter notebooks, where the order of
+execution is not guaranteed to match the order of the cells.</p><p>That is the property that makes leakage different from most bugs. A crash
+announces itself. A leaked metric looks <em>better</em> than the honest one, so it is
+the last result anyone feels like questioning. Code review rarely catches it,
+because the reviewer would have to reconstruct how every row reached every
+table. Unit tests rarely catch it, because the code does exactly what it says.</p><h2 id=what-if-the-compiler-knew>What if the compiler knew?</h2><p>Programming languages solved a similar problem long ago. We stopped relying
+on discipline to avoid adding a string to an integer; the type checker refuses.
+The question behind Mensura is whether the facts that separate the two scripts
+above can be types too:</p><ul><li><em>these two tables share no entity</em> (no machine on both sides);</li><li><em>this table was derived without looking at that one</em> (no statistic learned on
+the test set);</li><li><em>these rows are ordered in time</em>, so only temporal splits are allowed.</li></ul><p>If those facts live in the type of a table, then a split that scatters one
+machine across training and test is not a bad practice to remember; it is a
+program that does not compile. A design preview of what that looks like (the
+syntax is still evolving, and the learning operations are not implemented yet):</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-text data-lang=text><span class=line><span class=cl>let (train, test) = readings |&gt; split |k| hash k &lt; 0.8   // disjoint by construction
+</span></span><span class=line><span class=cl>let model         = train |&gt; fit random_forest
+</span></span><span class=line><span class=cl>let score         = test  |&gt; evaluate model             // demands: train and test disjoint
+</span></span></code></pre></div><p>Getting there takes more than adding annotations to a dataframe library. It
+needs a precise definition of what a table <em>is</em>, which operations preserve
+which facts, and proofs that the rules are sound. That is the story of the
+next posts.</p><p>Mensura is open source and early. If you want to follow along, the repository
+is at <a href=https://github.com/mensura-lang/mensura target=_blank rel=noopener>github.com/mensura-lang/mensura</a>.
+Comments are open below; I would like to hear about the leaks that bit you.</p><script src=https://giscus.app/client.js data-repo=verri/verri.github.io data-repo-id="MDEwOlJlcG9zaXRvcnkxMDQ5MDYyMDY=" data-category=General data-category-id=DIC_kwDOBkC93s4C3j6Z data-mapping=pathname data-strict=0 data-reactions-enabled=1 data-emit-metadata=0 data-input-position=top data-theme=light data-lang=en crossorigin=anonymous async></script></div></div><div id=footer class=mb-5><hr><div class="container text-center"><a href=https://github.com/ojroques/hugo-researcher title="Template by Olivier Roques"><small>Template by Olivier Roques</small></a></div></div></body></html>
